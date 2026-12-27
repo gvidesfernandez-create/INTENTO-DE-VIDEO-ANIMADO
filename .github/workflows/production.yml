@@ -1,0 +1,284 @@
+
+name: "Drowzy JG - INTROSPECTIVO | Producción"
+
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "Modo de producción"
+        type: choice
+        options:
+          - previa
+          - completo
+        default: previa
+
+      calidad:
+        description: "Calidad de render"
+        type: choice
+        options:
+          - rapida
+          - alta
+          - maxima
+        default: alta
+
+      cadencia:
+        description: "Cadencia: 1 = 24 FPS, 2 = 12 FPS"
+        type: choice
+        options:
+          - "1"
+          - "2"
+        default: "1"
+
+      lotes:
+        description: "Trabajos paralelos (0 = automático)"
+        type: string
+        default: "0"
+
+permissions:
+  contents: read
+
+jobs:
+
+  preparar:
+    name: Construcción y planificación
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    outputs:
+      matriz: ${{ steps.plan.outputs.matriz }}
+      lotes: ${{ steps.plan.outputs.lotes }}
+      calidad: ${{ steps.plan.outputs.calidad }}
+      cadencia: ${{ steps.plan.outputs.cadencia }}
+
+    steps:
+      - name: Descargar proyecto
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar dependencias del sistema
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg xvfb xauth \
+            libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri \
+            libsm6 libice6 libx11-6 libxext6 \
+            libxi6 libxfixes3 libxrender1 libxxf86vm1 \
+            libxkbcommon0
+
+      - name: Instalar Blender Python
+        run: pip install -r requirements.txt
+
+      - name: Comprobar sintaxis del código
+        run: python -m compileall -q src scripts
+
+      - name: Ejecutar pruebas del proyecto
+        run: python -m unittest discover -s tests -v
+
+      - name: Construir escena 3D
+        run: xvfb-run -a python scripts/build_project.py
+
+      - name: Verificar escena, rig y animación
+        run: |
+          python - <<'PY'
+          import bpy
+          import json
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("src").resolve()))
+          from drowzy import quality
+
+          bpy.ops.wm.open_mainfile(
+              filepath=str(Path("build/INTROSPECTIVO.blend").resolve())
+          )
+
+          summary = json.loads(
+              Path("build/resumen_construccion.json").read_text()
+          )
+          config = json.loads(
+              Path("config/project_config.json").read_text()
+          )
+
+          errors = quality.check_structure(
+              len(summary["planos"]), config.get("boca", False)
+          )
+          errors += quality.check_rig_deforms()
+
+          problems = quality.check_motion(summary["planos"])
+          errors += [
+              f"Plano {shot}, frame {frame}: {what} ({value:.3f})"
+              for shot, frame, what, value in problems[:40]
+          ]
+
+          if errors:
+              print("\n".join(errors))
+              sys.exit(1)
+
+          print("VALIDACIÓN 3D CORRECTA")
+          PY
+
+      - name: Calcular distribución del render
+        id: plan
+        env:
+          MODO: ${{ inputs.modo }}
+          CALIDAD: ${{ inputs.calidad }}
+          CADENCIA: ${{ inputs.cadencia }}
+          LOTES: ${{ inputs.lotes }}
+        run: |
+          python scripts/plan_render.py \
+            --modo "$MODO" \
+            --calidad "$CALIDAD" \
+            --cadencia "$CADENCIA" \
+            --lotes "$LOTES"
+
+      - name: Guardar proyecto Blender
+        uses: actions/upload-artifact@v4
+        with:
+          name: proyecto-blender
+          path: |
+            build/INTROSPECTIVO.blend
+            build/resumen_construccion.json
+          retention-days: 14
+
+  render:
+    name: Renderizado - Lote ${{ matrix.lote }}
+    needs: preparar
+
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        lote: ${{ fromJSON(needs.preparar.outputs.matriz) }}
+
+    steps:
+      - name: Descargar proyecto
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar dependencias
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg xvfb xauth \
+            libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri \
+            libsm6 libice6 libx11-6 libxext6 \
+            libxi6 libxfixes3 libxrender1 libxxf86vm1 \
+            libxkbcommon0
+
+          pip install -r requirements.txt
+
+      - name: Recuperar escena Blender
+        uses: actions/download-artifact@v4
+        with:
+          name: proyecto-blender
+          path: build
+
+      - name: Preparar directorios de render
+        run: mkdir -p build/render/fotogramas
+
+      - name: Renderizar segmento
+        env:
+          MODO: ${{ inputs.modo }}
+          CALIDAD: ${{ needs.preparar.outputs.calidad }}
+          CADENCIA: ${{ needs.preparar.outputs.cadencia }}
+          LOTE: ${{ matrix.lote }}
+          LOTES: ${{ needs.preparar.outputs.lotes }}
+        run: |
+          xvfb-run -a python scripts/render_project.py \
+            --modo "$MODO" \
+            --calidad "$CALIDAD" \
+            --cadencia "$CADENCIA" \
+            --lote "$LOTE" \
+            --lotes "$LOTES"
+
+      - name: Guardar segmento renderizado
+        uses: actions/upload-artifact@v4
+        with:
+          name: segmento-${{ matrix.lote }}
+          path: build/render/segmento_*.mp4
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  ensamblar:
+    name: Ensamblaje y exportación final
+    needs:
+      - preparar
+      - render
+
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Descargar proyecto
+        uses: actions/checkout@v4
+
+      - name: Instalar FFmpeg
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y ffmpeg
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Recuperar proyecto Blender
+        uses: actions/download-artifact@v4
+        with:
+          name: proyecto-blender
+          path: build
+
+      - name: Descargar todos los segmentos
+        uses: actions/download-artifact@v4
+        with:
+          pattern: segmento-*
+          path: build/render
+          merge-multiple: true
+
+      - name: Ensamblar película y audio
+        env:
+          LOTES: ${{ needs.preparar.outputs.lotes }}
+        run: |
+          python scripts/assemble_video.py \
+            --lotes "$LOTES"
+
+      - name: Verificar película final
+        run: |
+          test -s build/INTROSPECTIVO.mp4
+          ffprobe -v error \
+            -show_entries stream=codec_type,width,height,r_frame_rate \
+            -show_entries format=duration \
+            -of json build/INTROSPECTIVO.mp4
+
+      - name: Subir película final
+        uses: actions/upload-artifact@v4
+        with:
+          name: INTROSPECTIVO-MP4
+          path: build/INTROSPECTIVO.mp4
+          retention-days: 30
+          compression-level: 0
+
+      - name: Crear paquete completo
+        run: python scripts/package_project.py
+
+      - name: Exportar paquete de producción
+        uses: actions/upload-artifact@v4
+        with:
+          name: DROWZY-JG-INTROSPECTIVO-PRODUCCION
+          path: build/DROWZY_JG_INTROSPECTIVO_PRODUCCION.zip
+          retention-days: 14
+          compression-level: 0
