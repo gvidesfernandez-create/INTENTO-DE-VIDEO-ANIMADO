@@ -1,0 +1,13 @@
+{
+  "artista": "Drowzy JG",
+  "proyecto": "LIBRETO ABSTRACTO",
+  "cancion": "1. INTROSPECTIVO",
+  "audio": "input/audio/INTROSPECTIVO_MASTER.flac",
+  "personaje_referencia": "input/character/Hoja_de_referencia_Drowzy_JG.png",
+  "storyboard_referencia": "input/storyboard/Storyboard_Introspectivo.png",
+  "mapa_tiempos": "data/timing_map.json",
+  "fps": 24,
+  "preroll_segundos": 0.0,
+  "salida_blend": "build/INTROSPECTIVO.blend",
+  "boca": false
+}

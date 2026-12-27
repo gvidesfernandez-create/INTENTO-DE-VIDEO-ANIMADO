@@ -1,0 +1,22 @@
+{
+  "ancho": 1920,
+  "alto": 1080,
+  "calidad": "alta",
+  "cadencia": 1,
+  "crf_segmentos": 15,
+  "calidades": {
+    "rapida": {
+      "motor": "BLENDER_EEVEE",
+      "muestras": 6
+    },
+    "alta": {
+      "motor": "BLENDER_EEVEE",
+      "muestras": 16
+    },
+    "maxima": {
+      "motor": "CYCLES",
+      "muestras": 48
+    }
+  },
+  "vista": "AgX - Medium High Contrast"
+}

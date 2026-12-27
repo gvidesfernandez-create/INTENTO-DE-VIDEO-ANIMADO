@@ -1,0 +1,4 @@
+# Solo para volver a analizar el audio (scripts/analyze_audio.py)
+numpy>=2.2,<3
+scipy==1.18.1
+sherpa-onnx==2.0.4
